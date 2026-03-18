@@ -1,55 +1,62 @@
+const dataStore: Record<string, string> = {};
+
+async function queryDatabase(operation: string, data?: unknown): Promise<unknown> {
+  const delay = Math.random() * 100;
+  await new Promise((resolve) => setTimeout(resolve, delay));
+
+  if (operation === "list") return Object.values(dataStore);
+  if (operation === "get") return dataStore[data as string];
+  if (operation === "insert") {
+    const id = crypto.randomUUID();
+    dataStore[id] = data as string;
+    return { id, data };
+  }
+  return null;
+}
+
 async function handler(req: Request): Promise<Response> {
   const url = new URL(req.url);
-
-  console.log(`[${new Date().toISOString()}] ${req.method} ${url.pathname}`);
-
-  await new Promise((resolve) => setTimeout(resolve, Math.random() * 200));
+  const start = Date.now();
 
   try {
-    if (url.pathname === "/products" && req.method === "GET") {
-      console.log("Listing products");
+    let response: Response;
 
-      return new Response(JSON.stringify(Object.values(dataStore)), {
+    if (url.pathname === "/products" && req.method === "GET") {
+      const products = await queryDatabase("list");
+      response = new Response(JSON.stringify(products), {
         headers: { "Content-Type": "application/json" },
       });
-    }
 
-    if (url.pathname === "/products" && req.method === "POST") {
+    } else if (url.pathname === "/products" && req.method === "POST") {
       const data = await req.json();
-      console.log("Creating product:", data);
-
-      const id = crypto.randomUUID();
-      dataStore[id] = data;
-
-      return new Response(JSON.stringify({ id, ...data }), {
+      const result = await queryDatabase("insert", data);
+      response = new Response(JSON.stringify(result), {
         status: 201,
         headers: { "Content-Type": "application/json" },
       });
-    }
 
-    if (url.pathname.startsWith("/products/") && req.method === "GET") {
+    } else if (url.pathname.startsWith("/products/") && req.method === "GET") {
       const id = url.pathname.split("/")[2];
-      console.log("Fetching product:", id);
+      const product = await queryDatabase("get", id);
+      response = product
+        ? new Response(JSON.stringify(product), { headers: { "Content-Type": "application/json" } })
+        : new Response("Product not found", { status: 404 });
 
-      const product = dataStore[id];
+    } else if (url.pathname === "/") {
+      response = new Response("Product API - Try /products endpoint");
 
-      if (!product) {
-        console.warn("Product not found:", id);
-        return new Response("Product not found", { status: 404 });
-      }
-
-      return new Response(JSON.stringify(product), {
-        headers: { "Content-Type": "application/json" },
-      });
+    } else {
+      response = new Response("Not Found", { status: 404 });
     }
 
-    if (url.pathname === "/") {
-      return new Response("Product API - Try /products endpoint");
-    }
+    console.log(`${req.method} ${url.pathname} → ${response.status} (${Date.now() - start}ms)`);
+    return response;
 
-    return new Response("Not Found", { status: 404 });
   } catch (error) {
-    console.error("Error handling request:", error);
+    console.error(`${req.method} ${url.pathname} → 500 (${Date.now() - start}ms)`, error);
     return new Response("Internal Server Error", { status: 500 });
   }
 }
+
+console.log("Server running on http://localhost:8000");
+Deno.serve(handler, { port: 8000 });
